@@ -18,9 +18,11 @@
 //! so OOPS takes back what the wing did the way Ctrl-Z does on the page; with no page
 //! claiming, they are the show's default operator's.
 //!
-//! Three rules carried over unchanged, because each was a bug once. **Only a fader a
-//! hand is on is listened to** — its motor's own travel arrives exactly like a hand's,
-//! and written back it would turn every cue into a programmer value. **A flash knows
+//! Three rules carried over, because each was a bug once. **Only a fader a hand moves
+//! is listened to** — its motor's own travel arrives exactly like a hand's, and written
+//! back it would turn every cue into a programmer value. A hand is the touch contact,
+//! or a movement while the motor is at rest, which since cmdwing2ma2 it is unless the
+//! fader has somewhere to go (`wing::Motors`). **A flash knows
 //! which value it put there itself**, so a second tap before the first release has
 //! landed does not take the key's own full for the operator's and put it back. And
 //! **an encoder turns each target from its own value**, so a fan of levels stays a fan,
@@ -73,6 +75,8 @@ use keys::{Encoder, FaderKey, Verb};
 
 /// How often a moving fader's value is written: a frame of 40 Hz.
 const WRITE_EVERY: Duration = Duration::from_millis(25);
+/// A fader moving with no touch after this long a pause is a new act.
+const LOOSE_GESTURE: Duration = Duration::from_millis(1000);
 /// How often the motors and the lights are brought up to date.
 const FEEDBACK_EVERY: Duration = Duration::from_millis(50);
 /// How often the lights' view of the show is read again: which sequences are up,
@@ -151,6 +155,8 @@ struct Control {
     /// One gesture per fader a hand is on: touching a fader is where an act begins, and
     /// lifting off is where it ends — the one control that says so.
     fader_gestures: HashMap<u16, Uuid>,
+    /// When each fader last moved with no touch under it, or was let go of.
+    loose: HashMap<u16, Instant>,
     /// What each flash key held down will put back: the value it displaced, or none.
     flashed: HashMap<Uuid, Option<ParameterValue>>,
     /// Entries a flash put there itself and has not yet taken away.
@@ -208,6 +214,7 @@ pub async fn run(
         pending: HashMap::new(),
         masters: HashMap::new(),
         fader_gestures: HashMap::new(),
+        loose: HashMap::new(),
         flashed: HashMap::new(),
         flash_owned: HashSet::new(),
         flashed_sequences: HashMap::new(),
@@ -418,13 +425,23 @@ impl Control {
     }
 
     async fn on_fader(&mut self, index: u16, raw: u16) {
-        // A fader is only learned by a hand on it, for the reason it is only listened
-        // to under one: the motor moves it too. With the motors off nothing but a hand
-        // can, and the gate only loses the end of a fast throw: the finger leaves the
-        // cap, or its touch-off arrives, before the last positions do, and the output
-        // stayed where it was last heard — half way, at HHG (2026-10-28).
-        if crate::wing::motors_on() && !self.wing.touched(index as usize) {
+        // A fader is only learned by a hand, for the reason it is only listened to
+        // under one: the motor moves it too. A hand is a touch, or a movement while the
+        // motor is at rest — which it is unless it has somewhere to go — so a glove, a
+        // fingernail and the end of a fast throw after the touch-off are all heard.
+        // Gating on the touch alone lost the last of a throw and left the output half
+        // way (HHG, 2026-10-28).
+        if !self.wing.heard(index as usize, raw) {
             return;
+        }
+        // A movement with no touch under it joins the gesture the last one began, so
+        // a throw is still one Ctrl-Z; after a pause it is a gesture of its own.
+        if !self.wing.touched(index as usize) {
+            let now = Instant::now();
+            let last = self.loose.insert(index, now);
+            if last.is_none_or(|t| now.duration_since(t) > LOOSE_GESTURE) || !self.fader_gestures.contains_key(&index) {
+                self.fader_gestures.insert(index, Uuid::new_v4());
+            }
         }
         if self.catch_learn(SurfaceControl::Fader { index }).await {
             return;
@@ -472,12 +489,9 @@ impl Control {
             } else {
                 // What the hand moved last goes out inside the gesture it belongs to.
                 self.write_pending().await;
-                // With the motors off, the positions still arriving after the hand
-                // lifted are heard too; they join this gesture until the next touch
-                // begins another, so a throw is still one Ctrl-Z.
-                if crate::wing::motors_on() {
-                    self.fader_gestures.remove(&fader);
-                }
+                // The positions still arriving after the hand lifted are heard too;
+                // they join this gesture, so a throw is still one Ctrl-Z.
+                self.loose.insert(fader, Instant::now());
             }
             return;
         }
@@ -1496,8 +1510,9 @@ impl Control {
         self.drive_leds();
     }
 
-    /// Put every bound fader where the show is, and let every other one go. A touched
-    /// fader is left to the hand by `WingHandle::drive` itself.
+    /// Put every bound fader where the show is, and let every other one go. The motor
+    /// only drives while the fader has somewhere to go, and a fader a hand is on or has
+    /// just moved is left to it — `WingHandle::move_faders` is that discipline.
     async fn drive_motors(&mut self) {
         let page = self.station.operator().page;
         let faders: Vec<(u16, BindingAction)> = self
@@ -1538,15 +1553,14 @@ impl Control {
             .as_deref()
             .map(|map| map.faders.iter().filter(|(_, c)| c.executor.is_some()).map(|(i, _)| *i as usize).collect())
             .unwrap_or_default();
-        self.wing.drive(|out| {
-            for index in 0..out.faders.len() {
-                match positions.get(&index) {
-                    Some(raw) => out.set_fader(index, *raw),
-                    None if executors.contains(&index) => out.set_fader(index, 0),
-                    None => out.release_fader(index),
-                }
-            }
-        });
+        let wants: Vec<Option<u16>> = (0..pult_wing::input::FADERS)
+            .map(|index| match positions.get(&index) {
+                Some(raw) => Some(*raw),
+                None if executors.contains(&index) => Some(0),
+                None => None,
+            })
+            .collect();
+        self.wing.move_faders(&wants);
     }
 
     /// The lights the desk should be showing: a key held is lit, a bound key is lit
