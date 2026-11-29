@@ -111,8 +111,8 @@ fn bus_address() -> Option<(u8, u8)> {
 /// second, not a hundred.
 ///
 /// `last_seen` is where it was when the connection ended, or where it sat when it
-/// would not open; `None` only when it was not on the bus at all, and then any wing
-/// that appears is one that came back.
+/// would not open; `None` when it was not on the bus at all or left it while being
+/// opened, and then any wing that appears is one that came back.
 fn wait_for_the_wing(last_seen: Option<(u8, u8)>) {
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut was_absent = false;
@@ -142,6 +142,10 @@ fn open() -> Result<rusb::DeviceHandle<rusb::GlobalContext>> {
     for _ in 0..10 {
         match handle.set_alternate_setting(0, 1) {
             Ok(()) => return Ok(handle),
+            // Not a stall: it has left the bus, and no retry brings it back.
+            Err(rusb::Error::NoDevice) => {
+                return Err(anyhow::Error::new(rusb::Error::NoDevice).context("could not select alt setting 1: the wing left the bus"))
+            }
             Err(e) => {
                 last = Some(e);
                 std::thread::sleep(Duration::from_millis(200));
@@ -163,7 +167,15 @@ fn run(
     // holding it, a missing udev rule — is waited on like one that stayed, rather than
     // read as a return and tried again three times a second.
     *last_seen = bus_address();
-    let handle = open()?;
+    let handle = open().inspect_err(|e| {
+        // It left the bus while being opened: it is re-enumerating, and may well come
+        // back at the *same* address (6 -> gone -> 6, seen on macOS 2026-11-29),
+        // which the wait would take for a wing that stayed and sit out its deadline.
+        // That absence is over before the wait starts, so it is remembered here.
+        if e.chain().any(|c| matches!(c.downcast_ref::<rusb::Error>(), Some(rusb::Error::NoDevice))) {
+            *last_seen = None;
+        }
+    })?;
     *last_seen = Some((handle.device().bus_number(), handle.device().address()));
     let _ = tx.send(Report::Status {
         state: "booting".into(),
