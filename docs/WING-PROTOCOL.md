@@ -325,7 +325,11 @@ again — which is why grandMA3's capture has two capabilities replies, a 99-byt
 from the bootloader and a 139-byte one from the application. grandMA3 says *not one
 word* in that gap. A capabilities request put there reaches a wing mid-handover, which
 restarts into the bootloader instead and asks for the image again, for ever. Reconnect
-by waiting for the device to actually go **absent** and return, not on a timer.
+by waiting for the device to actually go **absent** and return, not on a timer — or to
+come back at a **new bus address**, which is the same thing seen afterwards. The absence
+can be very short: on macOS (2026-11-29) the wing was gone for about 40 ms, and a 100 ms
+poll for it missed that nearly every time and waited out its 15 s deadline instead. The
+address (6 → 7 → 6) shows the return however short the gap was.
 
 **The host is what starts it, and says so once.** On the far side the application sits
 at `Loading` and stays there; what moves it to `Running` is the host sending a heartbeat

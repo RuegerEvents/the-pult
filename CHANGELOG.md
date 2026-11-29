@@ -10,6 +10,13 @@ bracketed form — so every release needs one and it has to be spelled that way.
 
 ## Unreleased
 
+### Fixed
+
+- **A command wing is up in about three seconds, not thirty.** After the download the
+  wing was off the bus for only ~40 ms on macOS; the host polled for that every 100 ms,
+  missed it, and sat out a 15 s deadline — twice per start. It now polls every 10 ms
+  and also takes a new bus address as the wing having come back.
+
 ## 0.2.0
 
 ### Added

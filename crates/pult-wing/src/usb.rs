@@ -69,7 +69,10 @@ pub fn spawn(image: Vec<u8>) -> Result<Wing> {
             // and leaves the wing holding at `Loading` for ever.
             let mut boot = Boot::default();
             loop {
-            if let Err(e) = run(&mut boot, &image, &shared, &shared_input, &tx) {
+            // Where on the bus the wing was when this connection ended: it comes back
+            // somewhere else, and that is how its return is told from its staying.
+            let mut last_seen = None;
+            if let Err(e) = run(&mut boot, &image, &shared, &shared_input, &tx, &mut last_seen) {
                 let _ = tx.send(Report::Status {
                     state: "lost".into(),
                     detail: e.to_string(),
@@ -78,34 +81,50 @@ pub fn spawn(image: Vec<u8>) -> Result<Wing> {
             // The wing falls back to its bootloader whenever the host stops, so a lost
             // handle is an ordinary event and the answer is to start the boot again —
             // once the device is really there to talk to.
-            wait_for_the_wing();
+            wait_for_the_wing(last_seen);
             }
         })
         .context("spawning the wing thread")?;
     Ok(Wing { out, input, reports })
 }
 
+/// Where the wing sits on the bus right now, if it is there. Listing does not open it.
+fn bus_address() -> Option<(u8, u8)> {
+    rusb::devices().ok()?.iter().find_map(|d| {
+        let desc = d.device_descriptor().ok()?;
+        (desc.vendor_id() == VID && desc.product_id() == PID).then(|| (d.bus_number(), d.address()))
+    })
+}
+
 /// Wait for the wing to go away and come back.
 ///
-/// After the download it re-enumerates, and grandMA3 does not reappear on the bus for
-/// about three seconds. Polling on a fixed timer instead catches the bootloader still
-/// up, which restarts the whole download — so this insists on seeing it *absent* before
-/// it will call it present again.
-fn wait_for_the_wing() {
-    let present = || rusb::open_device_with_vid_pid(VID, PID).is_some();
+/// After the download it re-enumerates. Polling on a fixed timer can catch the
+/// bootloader still up, which restarts the whole download — so this waits until it is
+/// *another* device: one seen absent first, or one at a new bus address.
+///
+/// **The absence can be very short.** On macOS (2026-11-29) the wing was gone for
+/// about 40 ms, a second or two after the download. A 100 ms poll missed it nearly
+/// every time and sat out the full 15 s deadline, twice per start (~30 s before the
+/// wing was up). Hence the 10 ms poll and the address: it comes back at a new one
+/// (6 -> 7 -> 6), which is visible however short the gap was.
+///
+/// `last_seen` is where it was when the connection ended; `None` when no handle was
+/// had at all (it vanished while being opened), and then any wing on the bus is one
+/// that came back.
+fn wait_for_the_wing(last_seen: Option<(u8, u8)>) {
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut was_absent = false;
     while Instant::now() < deadline {
-        match (present(), was_absent) {
-            (false, _) => was_absent = true,
-            (true, true) => {
+        match bus_address() {
+            None => was_absent = true,
+            Some(at) if was_absent || last_seen.is_none_or(|l| l != at) => {
                 // Give it a moment to finish settling before claiming it.
                 std::thread::sleep(Duration::from_millis(300));
                 return;
             }
-            (true, false) => {}
+            Some(_) => {}
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(10));
     }
     tracing::debug!("the wing never went away; trying anyway");
 }
@@ -136,8 +155,10 @@ fn run(
     out: &Shared,
     input_shared: &SharedInput,
     tx: &Sender<Report>,
+    last_seen: &mut Option<(u8, u8)>,
 ) -> Result<()> {
     let handle = open()?;
+    *last_seen = Some((handle.device().bus_number(), handle.device().address()));
     let _ = tx.send(Report::Status {
         state: "booting".into(),
         detail: "claimed the interface".into(),
