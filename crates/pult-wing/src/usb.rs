@@ -105,12 +105,14 @@ fn bus_address() -> Option<(u8, u8)> {
 /// **The absence can be very short.** On macOS (2026-11-29) the wing was gone for
 /// about 40 ms, a second or two after the download. A 100 ms poll missed it nearly
 /// every time and sat out the full 15 s deadline, twice per start (~30 s before the
-/// wing was up). Hence the 10 ms poll and the address: it comes back at a new one
-/// (6 -> 7 -> 6), which is visible however short the gap was.
+/// wing was up). The address is the answer rather than a faster poll: it comes back
+/// at a new one (6 -> 7 -> 6), which is visible however short the gap was, so 100 ms
+/// still sees it — and a station with no wing plugged in lists the bus ten times a
+/// second, not a hundred.
 ///
-/// `last_seen` is where it was when the connection ended; `None` when no handle was
-/// had at all (it vanished while being opened), and then any wing on the bus is one
-/// that came back.
+/// `last_seen` is where it was when the connection ended, or where it sat when it
+/// would not open; `None` only when it was not on the bus at all, and then any wing
+/// that appears is one that came back.
 fn wait_for_the_wing(last_seen: Option<(u8, u8)>) {
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut was_absent = false;
@@ -124,7 +126,7 @@ fn wait_for_the_wing(last_seen: Option<(u8, u8)>) {
             }
             Some(_) => {}
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(100));
     }
     tracing::debug!("the wing never went away; trying anyway");
 }
@@ -157,6 +159,10 @@ fn run(
     tx: &Sender<Report>,
     last_seen: &mut Option<(u8, u8)>,
 ) -> Result<()> {
+    // Taken before opening, so a wing that is there and will not open — another host
+    // holding it, a missing udev rule — is waited on like one that stayed, rather than
+    // read as a return and tried again three times a second.
+    *last_seen = bus_address();
     let handle = open()?;
     *last_seen = Some((handle.device().bus_number(), handle.device().address()));
     let _ = tx.send(Report::Status {
