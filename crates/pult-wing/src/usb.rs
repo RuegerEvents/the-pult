@@ -69,7 +69,10 @@ pub fn spawn(image: Vec<u8>) -> Result<Wing> {
             // and leaves the wing holding at `Loading` for ever.
             let mut boot = Boot::default();
             loop {
-            if let Err(e) = run(&mut boot, &image, &shared, &shared_input, &tx) {
+            // Where on the bus the wing was when this connection ended: it comes back
+            // somewhere else, and that is how its return is told from its staying.
+            let mut last_seen = None;
+            if let Err(e) = run(&mut boot, &image, &shared, &shared_input, &tx, &mut last_seen) {
                 let _ = tx.send(Report::Status {
                     state: "lost".into(),
                     detail: e.to_string(),
@@ -78,32 +81,50 @@ pub fn spawn(image: Vec<u8>) -> Result<Wing> {
             // The wing falls back to its bootloader whenever the host stops, so a lost
             // handle is an ordinary event and the answer is to start the boot again —
             // once the device is really there to talk to.
-            wait_for_the_wing();
+            wait_for_the_wing(last_seen);
             }
         })
         .context("spawning the wing thread")?;
     Ok(Wing { out, input, reports })
 }
 
+/// Where the wing sits on the bus right now, if it is there. Listing does not open it.
+fn bus_address() -> Option<(u8, u8)> {
+    rusb::devices().ok()?.iter().find_map(|d| {
+        let desc = d.device_descriptor().ok()?;
+        (desc.vendor_id() == VID && desc.product_id() == PID).then(|| (d.bus_number(), d.address()))
+    })
+}
+
 /// Wait for the wing to go away and come back.
 ///
-/// After the download it re-enumerates, and grandMA3 does not reappear on the bus for
-/// about three seconds. Polling on a fixed timer instead catches the bootloader still
-/// up, which restarts the whole download — so this insists on seeing it *absent* before
-/// it will call it present again.
-fn wait_for_the_wing() {
-    let present = || rusb::open_device_with_vid_pid(VID, PID).is_some();
+/// After the download it re-enumerates. Polling on a fixed timer can catch the
+/// bootloader still up, which restarts the whole download — so this waits until it is
+/// *another* device: one seen absent first, or one at a new bus address.
+///
+/// **The absence can be very short.** On macOS (2026-11-29) the wing was gone for
+/// about 40 ms, a second or two after the download. A 100 ms poll missed it nearly
+/// every time and sat out the full 15 s deadline, twice per start (~30 s before the
+/// wing was up). The address is the answer rather than a faster poll: it comes back
+/// at a new one (6 -> 7 -> 6), which is visible however short the gap was, so 100 ms
+/// still sees it — and a station with no wing plugged in lists the bus ten times a
+/// second, not a hundred.
+///
+/// `last_seen` is where it was when the connection ended, or where it sat when it
+/// would not open; `None` when it was not on the bus at all or left it while being
+/// opened, and then any wing that appears is one that came back.
+fn wait_for_the_wing(last_seen: Option<(u8, u8)>) {
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut was_absent = false;
     while Instant::now() < deadline {
-        match (present(), was_absent) {
-            (false, _) => was_absent = true,
-            (true, true) => {
+        match bus_address() {
+            None => was_absent = true,
+            Some(at) if was_absent || last_seen.is_none_or(|l| l != at) => {
                 // Give it a moment to finish settling before claiming it.
                 std::thread::sleep(Duration::from_millis(300));
                 return;
             }
-            (true, false) => {}
+            Some(_) => {}
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -121,6 +142,11 @@ fn open() -> Result<rusb::DeviceHandle<rusb::GlobalContext>> {
     for _ in 0..10 {
         match handle.set_alternate_setting(0, 1) {
             Ok(()) => return Ok(handle),
+            // Not a stall: it has left the bus, and no retry brings it back.
+            Err(rusb::Error::NoDevice) => {
+                return Err(anyhow::Error::new(rusb::Error::NoDevice)
+                    .context("could not select alt setting 1: the wing left the bus"));
+            }
             Err(e) => {
                 last = Some(e);
                 std::thread::sleep(Duration::from_millis(200));
@@ -136,8 +162,22 @@ fn run(
     out: &Shared,
     input_shared: &SharedInput,
     tx: &Sender<Report>,
+    last_seen: &mut Option<(u8, u8)>,
 ) -> Result<()> {
-    let handle = open()?;
+    // Taken before opening, so a wing that is there and will not open — another host
+    // holding it, a missing udev rule — is waited on like one that stayed, rather than
+    // read as a return and tried again three times a second.
+    *last_seen = bus_address();
+    let handle = open().inspect_err(|e| {
+        // It left the bus while being opened: it is re-enumerating, and may well come
+        // back at the *same* address (6 -> gone -> 6, seen on macOS 2026-11-29),
+        // which the wait would take for a wing that stayed and sit out its deadline.
+        // That absence is over before the wait starts, so it is remembered here.
+        if e.chain().any(|c| matches!(c.downcast_ref::<rusb::Error>(), Some(rusb::Error::NoDevice))) {
+            *last_seen = None;
+        }
+    })?;
+    *last_seen = Some((handle.device().bus_number(), handle.device().address()));
     let _ = tx.send(Report::Status {
         state: "booting".into(),
         detail: "claimed the interface".into(),
