@@ -144,7 +144,8 @@ fn open() -> Result<rusb::DeviceHandle<rusb::GlobalContext>> {
             Ok(()) => return Ok(handle),
             // Not a stall: it has left the bus, and no retry brings it back.
             Err(rusb::Error::NoDevice) => {
-                return Err(anyhow::Error::new(rusb::Error::NoDevice).context("could not select alt setting 1: the wing left the bus"))
+                return Err(anyhow::Error::new(rusb::Error::NoDevice)
+                    .context("could not select alt setting 1: the wing left the bus"));
             }
             Err(e) => {
                 last = Some(e);
