@@ -193,12 +193,17 @@ describe('conditions', () => {
 
 	it('round-trips a threshold through its tag', () => {
 		expect(conditionFrom('Above', 21.5)).toEqual({ Above: 21.5 });
-		expect(thresholdOf(conditionFrom('Below', 4))).toBe(4);
+		expect(conditionFrom('Below', 4)).toEqual({ Below: 4 });
+		expect(thresholdOf({ Below: 4 })).toBe(4);
 	});
 
 	it('drops the threshold when the condition stops needing one', () => {
 		expect(conditionFrom('AnyChange', 21.5)).toBe('AnyChange');
 		expect(thresholdOf('AnyChange')).toBe(0);
+	});
+
+	it('makes nothing of a name that is no condition', () => {
+		expect(conditionFrom('Sideways', 1)).toBeNull();
 	});
 });
 

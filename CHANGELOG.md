@@ -12,6 +12,11 @@ bracketed form — so every release needs one and it has to be spelled that way.
 
 ### Fixed
 
+- **A fixture type can be given a color wheel, gobo, gobo rotation, prism or frost by
+  hand.** Picking one in the fixture type editor was refused with an error, because the
+  page left out the number those kinds carry. They are now counted within the type, so a
+  second color wheel is *Color wheel 2*. Moving a named parameter between a DMX channel
+  and a module port was refused the same way, and keeps its name now.
 - **A command wing is up in about three seconds, not thirty.** After the download the
   wing was off the bus for only ~40 ms on macOS; the host polled for that every 100 ms,
   missed it, and sat out a 15 s deadline — twice per start. It now takes a new bus
