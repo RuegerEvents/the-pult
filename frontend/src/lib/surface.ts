@@ -25,13 +25,13 @@ import type {
 	VariableOp
 } from './generated/index.js';
 import { currentValue, variableLabel, variableOpLabel } from './flow.js';
-import { displayLabel, formatValue, parameterKey } from './patch.js';
+import { parameterName, formatValue, parameterKey } from './patch.js';
 import { rgbToHex } from './programmer.js';
 import type { PultWsClient } from './ws/client.js';
 import { offer } from './stores/learn.js';
 import type { DataRoot } from './ws/data.js';
 import { uuid } from '$lib/uuid.js';
-import { clipSpan } from './waveform.js';
+import { clipSpan, clock } from './waveform.js';
 
 /** What a surface's tiles can point at: the show, as far as a surface reads it. */
 export type SurfaceShow = {
@@ -126,7 +126,7 @@ export function targetName(target: TileTarget, show: SurfaceShow): string | null
 		}
 		case 'Parameter': {
 			const fixture = show.fixtures.find((f) => f.id === target.fixture_id);
-			return fixture ? `${fixture.name} ${displayLabel(target.parameter)}` : null;
+			return fixture ? `${fixture.name} ${parameterName(fixture, target.parameter)}` : null;
 		}
 	}
 }
@@ -291,6 +291,14 @@ export function timelineProgress(
 	if (position === null || length === null || length <= 0) return null;
 	const at = Math.min(Math.max(position, 0), length);
 	return { remainingMs: length - at, fraction: at / length };
+}
+
+/**
+ * Time left, the way a countdown is read: rounded up to the second, so it says `−0:00`
+ * only once it is over. What a timeline tile prints, and a timeline on a layout.
+ */
+export function timeLeft(remainingMs: number): string {
+	return `−${clock(Math.ceil(Math.max(0, remainingMs) / 1000) * 1000).slice(0, -3)}`;
 }
 
 // ── Editing a tile list ───────────────────────────────────────────────────────

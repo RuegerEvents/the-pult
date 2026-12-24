@@ -34,7 +34,7 @@
 		tileLabel,
 		type TileKind
 	} from '$lib/surface.js';
-	import { displayLabel, parameterKey } from '$lib/patch.js';
+	import { parameterKey, parameterName } from '$lib/patch.js';
 	import { collection } from '$lib/stores/show.js';
 	import { canEdit } from '$lib/stores/showLock.js';
 	import { beginGesture, endGesture } from '$lib/stores/gesture.js';
@@ -257,8 +257,11 @@
 								class="btn btn-danger btn-icon"
 								title="Remove this tile"
 								onclick={() => {
+									// Read before letting go: `tile` is derived from the selection,
+									// and is gone the moment `selectedTile` is cleared.
+									const tiles = removeTile(surface.tiles, tile.id);
 									selectedTile = null;
-									write(removeTile(surface.tiles, tile.id));
+									void write(tiles);
 								}}>×</button
 							>
 							<button class="btn btn-ghost btn-small" onclick={() => (selectedTile = null)}>Done</button>
@@ -383,7 +386,7 @@
 									onchange={(e) => pickParameter(tile, target.fixture_id, e.currentTarget.value)}
 								>
 									{#each parametersOf(target.fixture_id) as p (parameterKey(p.kind))}
-										<option value={parameterKey(p.kind)}>{displayLabel(p.kind)}</option>
+										<option value={parameterKey(p.kind)}>{parameterName($surfaceShow.fixtures.find((f) => f.id === target.fixture_id), p.kind)}</option>
 									{/each}
 								</select>
 							{/if}

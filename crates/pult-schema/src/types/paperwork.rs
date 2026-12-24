@@ -133,7 +133,7 @@ pub enum Projection {
 }
 
 /// What a viewport claims about its size.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "type")]
 pub enum ViewScale {
@@ -141,16 +141,12 @@ pub enum ViewScale {
     /// measured with a rule somebody owns. The fitted ratio is almost never a round
     /// number — the sheet this feature was designed against prints 1:35 — and a
     /// drawing at 1:35 is a drawing nobody can check.
+    #[default]
     Fit,
     /// One of [`STANDARD_SCALES`], or any other denominator a person typed.
     Ratio { denominator: u32 },
 }
 
-impl Default for ViewScale {
-    fn default() -> Self {
-        ViewScale::Fit
-    }
-}
 
 /// The ratios a rule is cut for, smallest denominator first.
 ///
@@ -506,7 +502,7 @@ fn default_text_mm() -> f32 {
 
 /// One thing on a sheet.
 ///
-/// Tagged by `type` for the reason [`super::layout::LayoutNode`] is: the frontend
+/// Tagged by `type` for the reason [`super::workspace::WorkspaceNode`] is: the frontend
 /// discriminates on a field, and every operation over a sheet is written against that
 /// tag.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -531,7 +527,7 @@ impl SheetBlock {
 /// One sheet of the paperwork.
 ///
 /// Seeded into a new show rather than being a built-in preset the way a
-/// [`super::layout::Layout`] is. The consequence, recorded because it will be asked
+/// [`super::workspace::Workspace`] is. The consequence, recorded because it will be asked
 /// about: a showfile made before this feature existed opens with no sheets and stays
 /// that way, and a show made today never picks up a later version's better defaults.
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PultSchema)]
@@ -1187,7 +1183,7 @@ fn structure_group_name(from: Uuid, objects: &HashMap<Uuid, &SceneObject>) -> St
         if hops > 64 {
             break;
         }
-        next = object.parent.and_then(|p| objects.get(&p)).map(|o| *o);
+        next = object.parent.and_then(|p| objects.get(&p)).copied();
     }
     best.name.clone()
 }
@@ -1382,7 +1378,7 @@ fn sheet(sort_order: i32, name: &str, blocks: Vec<SheetBlock>) -> Sheet {
 /// Vectorworks set this feature was designed against — an overview, the rig, sections,
 /// a labeled fixtures plan — with the tables that drawing set did not carry.
 ///
-/// **Rows in the show rather than built-in presets.** A [`super::layout::Layout`] does
+/// **Rows in the show rather than built-in presets.** A [`super::workspace::Workspace`] does
 /// it the other way, and the consequence of doing it this way is worth knowing: a show
 /// made today keeps these sheets exactly as they are, and never picks up a later
 /// version's better ones.

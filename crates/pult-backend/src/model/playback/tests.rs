@@ -97,6 +97,7 @@ fn a_fixture() -> Fixture {
         address: FixtureAddress::dmx(1, 1),
         position: None,
         sensed_values: HashMap::new(),
+        sensed_at: Default::default(),
         live_effects: Default::default(),
         live_fades: Default::default(),
         live_htp: Default::default(),
@@ -271,7 +272,7 @@ fn apply(fixtures: &mut [Fixture], effects: &[PlaybackEffect]) {
 fn at(
     playback: &mut Playback,
     at_ms: u64,
-    fixtures: &mut Vec<Fixture>,
+    fixtures: &mut [Fixture],
     sequences: &[Sequence],
     cues: &[Cue],
     programmer: &[ProgrammerValue],
@@ -294,7 +295,7 @@ fn at(
 fn pass(
     playback: &mut Playback,
     after_ms: u64,
-    fixtures: &mut Vec<Fixture>,
+    fixtures: &mut [Fixture],
     sequences: &[Sequence],
     cues: &[Cue],
     programmer: &[ProgrammerValue],

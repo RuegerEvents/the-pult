@@ -131,6 +131,7 @@ fn a_fixture(name: &str, address: u16) -> Fixture {
         address: FixtureAddress::dmx(1, address),
         position: None,
         sensed_values: Default::default(),
+        sensed_at: Default::default(),
         live_effects: Default::default(),
         live_fades: Default::default(),
         live_htp: Default::default(),
@@ -155,6 +156,24 @@ async fn set_show_then_get_it_back() {
     let got = h.engine.get(key("show")).await.unwrap();
     assert_eq!(got["name"], "Hamlet");
     assert_eq!(got["id"], show.id.to_string());
+}
+
+#[tokio::test]
+async fn a_show_with_another_id_replaces_the_one_on_disk() {
+    // A follower joining is handed the leader's show, under the leader's id. Written as
+    // a row beside its own, the next start loaded whichever came first: the stale one.
+    let mut h = harness().await;
+    let mine = a_show();
+    h.engine.set(key("show"), Lifecycle::Persisted, json(&mine)).await.unwrap();
+    let leaders = Show { id: Uuid::new_v4(), name: "HHG 2026".into(), ..a_show() };
+    h.engine.set(key("show"), Lifecycle::Persisted, json(&leaders)).await.unwrap();
+    let _ = h.engine.get(key("show")).await;
+
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM show").fetch_all(&*h.pool).await.unwrap();
+    assert_eq!(rows, vec![leaders.id.to_string()], "one row, the one written last");
+
+    h.reload().await;
+    assert_eq!(h.engine.get(key("show")).await.unwrap()["name"], "HHG 2026");
 }
 
 #[tokio::test]
@@ -450,7 +469,7 @@ async fn a_field_set_broadcasts_that_field() {
 
     let mut updates = h
         .engine
-        .subscribe_pattern(PathPattern::new(&format!("sequences/{}/name", seq.id)))
+        .subscribe_pattern(PathPattern::new(format!("sequences/{}/name", seq.id)))
         .await;
 
     h.engine
@@ -615,7 +634,7 @@ async fn a_peer_operation_is_applied_and_broadcast_locally() {
 
     let mut updates = h
         .engine
-        .subscribe_pattern(PathPattern::new(&format!("sequences/{}/name", seq.id)))
+        .subscribe_pattern(PathPattern::new(format!("sequences/{}/name", seq.id)))
         .await;
 
     let op = Operation {
@@ -980,6 +999,31 @@ async fn a_later_reading_replaces_the_earlier_one_on_the_same_key() {
 
     let values = h.engine.get(field_path("fixtures", fixture.id, "sensed_values")).await.unwrap();
     assert_eq!(values["Contact:0"]["value"], false);
+}
+
+#[tokio::test]
+async fn a_reading_is_stamped_when_it_changes_and_only_then() {
+    let h = harness().await;
+    let fixture = a_fixture("Sensor", 1);
+    h.engine.set(create_path("fixtures"), Lifecycle::Persisted, json(&fixture)).await.unwrap();
+    let contact = |value: bool| serde_json::json!({ "type": "Bool", "value": value });
+    let stamp = || async {
+        h.engine.get(field_path("fixtures", fixture.id, "sensed_at")).await.unwrap()["Contact:0"].as_u64()
+    };
+
+    // A node reporting in says what it is, not that anything happened.
+    h.engine.set_sensed_value(fixture.id, "Contact:0".into(), contact(false)).await.unwrap();
+    assert_eq!(stamp().await, None, "a first report is not a change");
+    h.engine.set_sensed_value(fixture.id, "Contact:0".into(), contact(false)).await.unwrap();
+    assert_eq!(stamp().await, None, "nor is a repeat");
+
+    let before = pult_schema::clock::now_ms();
+    h.engine.set_sensed_value(fixture.id, "Contact:0".into(), contact(true)).await.unwrap();
+    let stepped_on = stamp().await.expect("a change is stamped");
+    assert!(stepped_on >= before);
+
+    h.engine.set_sensed_value(fixture.id, "Contact:0".into(), contact(true)).await.unwrap();
+    assert_eq!(stamp().await, Some(stepped_on), "a heartbeat restating it moves nothing");
 }
 
 #[tokio::test]
@@ -1605,7 +1649,7 @@ async fn playback_output_is_broadcast_to_frontends() {
 
     let mut updates = h
         .engine
-        .subscribe_pattern(PathPattern::new(&format!("fixtures/{}/live_fades", fixture.id)))
+        .subscribe_pattern(PathPattern::new(format!("fixtures/{}/live_fades", fixture.id)))
         .await;
 
     h.engine
@@ -1753,7 +1797,7 @@ async fn playback_hands_the_patch_to_the_output_plugins() {
     let pool = Arc::new(showfile::open_in_memory().await.expect("open in-memory showfile"));
     let (mut engine, handle, _broadcast) = ShowEngine::new(NodeId(Uuid::new_v4()), pool, None);
     let (tx, mut output_rx) = tokio::sync::mpsc::channel(8);
-    engine.set_output(OutputHandle(tx));
+    engine.set_output(OutputHandle::new(tx));
     tokio::spawn(engine.run());
 
     let fixture = a_fixture("Spot L", 1);
@@ -1800,7 +1844,7 @@ async fn a_blind_show_hands_the_output_no_programmer() {
     let pool = Arc::new(showfile::open_in_memory().await.expect("open in-memory showfile"));
     let (mut engine, handle, _broadcast) = ShowEngine::new(NodeId(Uuid::new_v4()), pool, None);
     let (tx, mut output_rx) = tokio::sync::mpsc::channel(64);
-    engine.set_output(OutputHandle(tx));
+    engine.set_output(OutputHandle::new(tx));
     tokio::spawn(engine.run());
 
     handle
@@ -1879,7 +1923,7 @@ async fn unpatching_the_last_fixture_tells_the_output_plugins_so() {
     let pool = Arc::new(showfile::open_in_memory().await.expect("open in-memory showfile"));
     let (mut engine, handle, _broadcast) = ShowEngine::new(NodeId(Uuid::new_v4()), pool, None);
     let (tx, mut output_rx) = tokio::sync::mpsc::channel(16);
-    engine.set_output(OutputHandle(tx));
+    engine.set_output(OutputHandle::new(tx));
     tokio::spawn(engine.run());
 
     let fixture = a_fixture("Spot L", 1);
@@ -1928,7 +1972,7 @@ async fn an_idle_show_sends_nothing_to_output() {
     let pool = Arc::new(showfile::open_in_memory().await.expect("open in-memory showfile"));
     let (mut engine, handle, _broadcast) = ShowEngine::new(NodeId(Uuid::new_v4()), pool, None);
     let (tx, mut output_rx) = tokio::sync::mpsc::channel(8);
-    engine.set_output(OutputHandle(tx));
+    engine.set_output(OutputHandle::new(tx));
     tokio::spawn(engine.run());
 
     let fixture = a_fixture("Spot L", 1);
@@ -4065,7 +4109,7 @@ mod relative {
 
         let mut updates = h
             .engine
-            .subscribe_pattern(PathPattern::new(&format!("cues/{}/fade_in_ms", cue.id)))
+            .subscribe_pattern(PathPattern::new(format!("cues/{}/fade_in_ms", cue.id)))
             .await;
         h.engine
             .set(
@@ -4931,7 +4975,7 @@ mod pushing_the_rig {
         let pool = Arc::new(showfile::open_in_memory().await.expect("open in-memory showfile"));
         let (mut engine, handle, _broadcast) = ShowEngine::new(NodeId(Uuid::new_v4()), pool, None);
         let (tx, rx) = tokio::sync::mpsc::channel(64);
-        engine.set_output(OutputHandle(tx));
+        engine.set_output(OutputHandle::new(tx));
         tokio::spawn(engine.run());
         (handle, rx)
     }

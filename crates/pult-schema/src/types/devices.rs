@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::types::openhaunt::{EffectCapability, NodeDescription};
+use crate::types::openhaunt::{EffectCapability, NodeDescription, NodeLabels};
 use crate::types::pixels::NodePixels;
 use crate::PultSchema;
 
@@ -104,6 +104,52 @@ pub struct DiscoveredDevice {
     /// firmware from before the topic: `ip` is where it is then.
     #[serde(default)]
     pub net: Vec<NodeAddress>,
+    /// What somebody named the node's ports and heads, as its last `/info` said. None
+    /// until it has answered.
+    #[serde(default)]
+    pub labels: Option<NodeLabels>,
+    /// Where the node and the show call something differently and the station cannot
+    /// tell which is right: the node was renamed on its own page, reset, or swapped for
+    /// another module. Nothing is written either way until somebody picks.
+    #[serde(default)]
+    pub name_conflicts: Vec<NameConflict>,
+}
+
+/// One name the node and the show disagree on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NameConflict {
+    /// The head it is on: 0 is the node itself.
+    pub head: u8,
+    /// The port, for a port's label. None is the node's name (head 0) or the head's.
+    #[serde(default)]
+    pub port: Option<u8>,
+    /// What the console calls the thing being named when nobody has: "Sensor 1",
+    /// "Strip 2", "Name".
+    pub what: String,
+    /// The node's, empty for none.
+    pub node: String,
+    /// The show's, empty for none.
+    pub show: String,
+}
+
+/// Which side a [`NameConflict`] is settled for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum NameSide {
+    Node,
+    Show,
+}
+
+/// One answer to a [`NameConflict`], as `device.names` takes them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NameChoice {
+    pub head: u8,
+    #[serde(default)]
+    pub port: Option<u8>,
+    pub take: NameSide,
 }
 
 /// One path a node is on, as `openhaunt/<sn>/net` lists it.
@@ -264,6 +310,19 @@ pub struct NodeAudioState {
     pub bytes_free: u64,
     /// The clip being uploaded now, if one is.
     pub uploading: Option<String>,
+    /// How far that upload has got: bytes sent of how many. Both zero with none
+    /// running. Sent, not acknowledged — the last few kilobytes are in a socket when
+    /// this says all of them, and `stored` is what says the node has the clip.
+    #[serde(default)]
+    pub upload_sent: u64,
+    #[serde(default)]
+    pub upload_total: u64,
+    /// The region each of the show's clips is on this node, by clip id: the sha to look
+    /// for in `stored` and `uploading`. A clip is cut and encoded per node, so its own
+    /// asset sha is not what a node holds, and a page could not otherwise tell which
+    /// of a node's clips is the one it is looking at.
+    #[serde(default)]
+    pub clips: BTreeMap<String, String>,
     /// How many clips the show wants on this node and does not have yet.
     pub pending: u32,
     /// An RTP stream is going to this node.

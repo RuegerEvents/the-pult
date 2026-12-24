@@ -7,6 +7,11 @@
 //! `/api/config` is the third thing here, and the smallest: it is how a page that
 //! has just been loaded finds out what it loaded from.
 
+// A handler here answers `Result<_, Response>`, which is how axum is written: the error
+// is the response itself, sent as it is, and boxing it would be a heap allocation to
+// say "404". Clippy from 1.99 flags every such function.
+#![allow(clippy::result_large_err, reason = "the error is the handler's own Response")]
+
 use axum::{
     body::Bytes,
     extract::{FromRef, Path, State},

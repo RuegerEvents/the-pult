@@ -87,10 +87,13 @@ export function aFixture(over: Partial<Fixture> = {}): Fixture {
 		fixture_number: null,
 		unit_number: null,
 		sensed_values: {},
+		sensed_at: {},
 		live_effects: {},
 		live_fades: {},
 		live_htp: {},
 		home_values: {},
+		parameter_labels: null,
+		agreed_names: null,
 		...over
 	};
 }

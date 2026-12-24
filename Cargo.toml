@@ -43,7 +43,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Hannes Rüger <hannes@rueger.events>"]
 license = "MIT"
@@ -119,7 +119,7 @@ mdns-sd = "0.13"
 tokio-tungstenite = "0.29"
 
 # HTTP client, for talking to OpenHaunt nodes
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies", "stream"] }
 sha2 = "0.10"
 hex = "0.4"
 
@@ -193,6 +193,19 @@ memmap2 = "0.9"
 # `fft` supplies the STFT operator the mel front end is built out of.
 rten = { version = "0.26", features = ["fft"] }
 rten-tensor = "0.26"
+
+# A debug build keeps line tables and nothing else, and a dependency keeps none.
+#
+# Full debuginfo made a `pult_backend` rlib 540 MB, and every feature set, test target
+# and toolchain cargo has built leaves its own copy in `target/debug/deps` forever:
+# 313 GB on the machine this was written on. Line tables are what a backtrace and a
+# panic's file:line need; what goes is inspecting variables in lldb, which nobody here
+# does. A session that needs it sets `CARGO_PROFILE_DEV_DEBUG=full` for that build.
+# Old builds are still never removed by cargo itself: `scripts/sweep-target.sh` does that.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
 
 # The inference runtime, optimized even in a debug build.
 #

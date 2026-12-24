@@ -279,22 +279,22 @@ impl Bundle {
 
         let generation: i64 =
             sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap_or(0);
+        summary.generation = Some(generation);
+        summary.upgradable = super::upgrade::upgradable(generation);
         if generation != super::SCHEMA_GENERATION {
             summary.made_by_another_build = true;
             // Nothing below can be trusted to parse, but the counts are integers out
             // of tables whose names have not moved, so they are still worth having.
         }
 
-        if let Ok(row) = sqlx::query("SELECT name, created_at FROM show LIMIT 1")
+        if let Ok(Some(row)) = sqlx::query("SELECT name, created_at FROM show LIMIT 1")
             .fetch_optional(&pool)
             .await
         {
-            if let Some(row) = row {
-                if let Ok(name) = row.try_get::<String, _>("name") {
-                    summary.name = name;
-                }
-                summary.created_at = row.try_get::<String, _>("created_at").ok();
+            if let Ok(name) = row.try_get::<String, _>("name") {
+                summary.name = name;
             }
+            summary.created_at = row.try_get::<String, _>("created_at").ok();
         }
         summary.fixtures = count(&pool, "fixtures").await;
         summary.cues = count(&pool, "cues").await;
@@ -347,6 +347,11 @@ pub struct Summary {
     /// `PRAGMA user_version` disagrees with this build. Said rather than refused: a
     /// welcome screen listing ten shows must not fail because one of them is old.
     pub made_by_another_build: bool,
+    /// Which generation it is, where it could be read.
+    pub generation: Option<i64>,
+    /// Older than this build, and a step reaches it: opening it asks first. See
+    /// `infra::showfile::upgrade`.
+    pub upgradable: bool,
     /// Whatever went wrong reading it, where something did.
     pub problem: Option<String>,
 }
