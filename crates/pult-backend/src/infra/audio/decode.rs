@@ -81,7 +81,7 @@ impl Decoded {
     }
 
     fn bytes(&self) -> usize {
-        self.data().len() * std::mem::size_of::<f32>()
+        std::mem::size_of_val(self.data())
     }
 
     /// Read off the disk rather than held on the heap.
@@ -372,6 +372,9 @@ const MAGIC: &[u8; 4] = b"PLDA";
 const VERSION: u16 = 1;
 const HEADER: usize = 64;
 
+/// How long a half-written file goes untouched before it is taken for abandoned.
+const ABANDONED: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// Why a file did not reach the disk: something about the file, or about the disk.
 #[derive(Debug)]
 enum Refusal {
@@ -483,12 +486,33 @@ impl Disk {
         Ok(count)
     }
 
-    /// Down to the cap, oldest first, passing over what `keep` names.
+    /// Remove what a station that stopped halfway through a decode left behind.
+    ///
+    /// **Told from one being written by its age**, because another station may be
+    /// decoding into the same directory: a write in progress touches its file every
+    /// megabyte, so one untouched for [`ABANDONED`] has nobody writing it.
+    fn sweep(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "partial") {
+                continue;
+            }
+            let untouched = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok());
+            if untouched.is_some_and(|age| age >= ABANDONED) && std::fs::remove_file(&path).is_ok() {
+                debug!("[audio] removed the half-decoded {}", path.display());
+            }
+        }
+    }
+
+    /// Down to the cap, oldest first, passing over what `keep` names. What was left
+    /// half-written goes first, whatever the cap: nothing will ever open it.
     ///
     /// A mapping of a file removed here goes on reading it — the name goes and the
     /// pages stay until the mapping does — so a deck playing one is not disturbed.
     /// Where the platform will not remove a mapped file, it is left for next time.
     pub fn prune(&self, keep: &HashSet<String>) {
+        self.sweep();
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
         let mut files: Vec<(std::time::SystemTime, u64, PathBuf, String)> = entries
             .flatten()
@@ -849,6 +873,24 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["one.pcm"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A station killed halfway through a decode leaves gigabytes nothing will open, and
+    /// one being written by another station right now is not that.
+    #[test]
+    fn a_half_written_file_goes_once_nobody_is_writing_it() {
+        let dir = a_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["old.1.partial", "new.2.partial"] {
+            std::fs::write(dir.join(name), [0; 64]).unwrap();
+        }
+        let old = std::fs::File::options().write(true).open(dir.join("old.1.partial")).unwrap();
+        old.set_modified(std::time::SystemTime::now() - ABANDONED * 2).unwrap();
+        // Well under the cap, which is no reason to keep it.
+        Disk::new(dir.clone(), DEFAULT_DISK_CAP).prune(&HashSet::new());
+        assert!(!dir.join("old.1.partial").exists());
+        assert!(dir.join("new.2.partial").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

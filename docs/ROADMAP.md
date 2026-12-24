@@ -8199,7 +8199,10 @@ played from memory: the test checks bit for bit. What this buys:
 
 `[audio] decoded_cache_gb` caps the directory, 20 GB by default (about fourteen hours of
 stereo). Pruning goes oldest first by mtime, which is touched on every open, and skips
-anything pinned. On Unix, a file pruned while mapped goes on playing.
+anything pinned. On Unix, a file pruned while mapped goes on playing. The same pass
+removes a `.partial` nobody has written to for an hour, which is what a station killed
+halfway through a decode leaves: an hour, because another station may be decoding into
+the same directory.
 
 **The one new risk is a page fault on the audio thread**, and the manager guards
 against it. A page the mixer reaches that is not resident is a disk read inside the
