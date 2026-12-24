@@ -8210,7 +8210,7 @@ callback. Every 250 ms (`PREFETCH_EVERY`), and once before a deck is first hande
 over, the manager asks `madvise(WILLNEED)` for the next four seconds of each playing
 clip, at two points so a clip that loops or starts soon is covered. The call returns at
 once and the OS reads in the background. Not measured yet against a cold disk on the
-Mini; if underruns show up, `mlock` on a window round the cursor is the next step, and
+Mini or the Pi (`decoded-audio-cold-disk`, under *What is next*); if underruns show up, `mlock` on a window round the cursor is the next step, and
 a streaming reader thread is not, because locate, loop and varispeed want random access.
 
 `pult_audio::Samples` is `Arc<dyn AsRef<[f32]> + Send + Sync>`, so `pult-audio` still
@@ -8998,6 +8998,23 @@ workload a single station cannot carry, and the numbers for that will be
 different from any measured so far.
 
 ### Media and time
+
+#### decoded-audio-cold-disk
+
+Added 2026-12-24. **Task 102 was merged without having run on the Mini or the Pi**, there
+being no hardware at hand, and it is to be tried on both **before the next gig**. The
+question is whether the audio callback ever waits on the disk: a decoded file is mapped,
+and a page that is not in memory when the mixer reaches it is a disk read on the
+real-time thread. The Pi is the likelier one to fail.
+
+- **What to do, on each:** put a file of over an hour on a timeline that station plays,
+  let it decode, and *reboot the machine*, since restarting the console alone leaves the
+  pages in the OS's cache. Then press Play at once, and locate far ahead several times
+  while it runs. Listen for a dropout at each.
+- **What to look at beside it:** the System panel should show the file under *From disk*
+  and none under *In memory*, or the test measured the heap. And Play, Stop and Locate
+  should answer while a second long file is still decoding, which is task 102's other half.
+- **If it drops out:** `mlock` on a window round the cursor, as task 102 says.
 
 #### dmx-input-as-layer
 
