@@ -33,6 +33,7 @@ import {
 	kindFromLabel,
 	kindOption,
 	kindLabel,
+	kindOnSlot,
 	modeHas,
 	modeOf,
 	nextFreeAddress,
@@ -106,6 +107,22 @@ describe('picking a kind', () => {
 		expect(kindFromLabel('Contact', 5)).toEqual({ Contact: 5 });
 		expect(kindFromLabel('Raw', 7)).toEqual({ Raw: 7 });
 		expect(kindFromLabel('Intensity', 5)).toBe('Intensity');
+	});
+
+	// A bare 'ColorWheel' is a kind the station refuses: the schema's carries a number.
+	it('counts wheels within the type, whatever channel they are on', () => {
+		for (const label of ['Gobo', 'GoboRotation', 'ColorWheel', 'Prism', 'Frost'] as const) {
+			expect(kindFromLabel(label, 7)).toEqual({ [label]: 1 });
+		}
+		expect(kindFromLabel('ColorWheel', 7, undefined, [{ ColorWheel: 1 }, { Gobo: 2 }])).toEqual({ ColorWheel: 2 });
+		expect(kindFromLabel('ColorWheel', 7, undefined, [{ ColorWheel: 2 }])).toEqual({ ColorWheel: 1 });
+	});
+
+	it('renumbers only the kinds that follow their port when one is moved', () => {
+		expect(kindOnSlot({ Switch: 1 }, 4)).toEqual({ Switch: 4 });
+		expect(kindOnSlot({ ColorWheel: 2 }, 4)).toEqual({ ColorWheel: 2 });
+		expect(kindOnSlot({ Named: 'Fog output' }, 4)).toEqual({ Named: 'Fog output' });
+		expect(kindOnSlot('Pan', 4)).toBe('Pan');
 	});
 
 	it('round-trips every kind in the picker back to the option it picks', () => {

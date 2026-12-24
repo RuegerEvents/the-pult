@@ -210,7 +210,7 @@
 				// What is selected, where it offers the parameter; otherwise what the control
 				// is bound to now, so opening it and pressing Bind changes nothing.
 				const row = selectedRows.find((r) => r.key === parameterKeyChosen) ?? selectedRows[0];
-				const picked = row ? selectedParameter(row.kind as ParameterKind) : null;
+				const picked = row ? selectedParameter(row.kind) : null;
 				const target = picked ?? boundParameter;
 				return target ? { kind: choice, ...target } : null;
 			}

@@ -685,6 +685,13 @@ Run the TypeScript codegen after any change to types or commands in `pult-schema
 cargo run -p pult-codegen -- generate
 ```
 
+**A generated enum is built, never cast.** serde writes `Pan` as `"Pan"` and `Gobo(1)`
+as `{ Gobo: 1 }`, and the station refuses one written as the other. So a selector's
+string becomes a variant through a `Builders` table (`frontend/src/lib/variants.ts`;
+`KINDS` in `patch.ts` is the example) and not through `label as ParameterKind`, which is
+how five kinds in the fixture type editor were refused with every check green. A variant
+added in Rust and missing from its table fails `npm run check`.
+
 ## The frontend is served by the backend
 
 The SvelteKit build is embedded with `rust-embed` (`api/spa.rs`) and served as the

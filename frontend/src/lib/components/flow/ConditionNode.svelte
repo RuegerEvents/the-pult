@@ -20,7 +20,7 @@
 	const condition = $derived(conditionOf(node.kind) ?? 'RisingEdge');
 	const tag = $derived(conditionTag(condition));
 
-	const set = (next: TriggerCondition) => data.flow_nodes.byId(node.id).kind.set({ Condition: next });
+	const set = (next: TriggerCondition | null) => next && data.flow_nodes.byId(node.id).kind.set({ Condition: next });
 </script>
 
 <NodeShell {node} {live} title="When it">
