@@ -14,7 +14,6 @@
 	 */
 
 	import type {
-		ParameterKind,
 		Surface,
 		SurfaceTile,
 		TileTarget,
@@ -161,7 +160,7 @@
 		const parameters = parametersOf(fixtureId);
 		const chosenParameter = parameters.find((p) => parameterKey(p.kind) === key) ?? parameters[0];
 		if (!chosenParameter) return;
-		retarget(tile, { kind: 'Parameter', fixture_id: fixtureId, parameter: chosenParameter.kind as ParameterKind });
+		retarget(tile, { kind: 'Parameter', fixture_id: fixtureId, parameter: chosenParameter.kind });
 	}
 </script>
 

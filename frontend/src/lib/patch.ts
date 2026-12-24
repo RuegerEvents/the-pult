@@ -9,12 +9,23 @@ import type {
 	ParameterKind,
 	ParameterValue
 } from './generated/index.js';
+import { isTag, tagsOf, type Builders } from './variants.js';
+
+/** What a picked kind is made out of, besides its name. */
+interface KindContext {
+	/** The channel or port the parameter sits on. */
+	slot: number;
+	name?: string;
+	/** The lowest number none of the type's other parameters has under this kind. */
+	count: (label: string) => number;
+}
 
 /**
  * The parameter kinds an operator can pick from, as selector labels.
  *
  * `Switch`, `Contact` and `Raw` carry a number in the schema. The operator never
  * types that number twice: it follows the channel or port the parameter is bound to.
+ * The wheels, prisms and frosts carry one too, counted within the fixture type.
  *
  * `Raw` is on the list because a fixture type built by hand for a light nobody has
  * written a profile for is mostly raw channels — "channel 5 does something, I do not
@@ -25,33 +36,45 @@ import type {
  * console has no word for, and an operator building a type by hand should be able to
  * say the same thing. Picking it asks for the name, which is the whole identity of
  * the parameter and what its `live_values` key is built from.
+ *
+ * A table of builders rather than a list of names, so the compiler holds it to the
+ * schema: see `variants.ts`. `Cell` is left out because nobody picks one; a cell comes
+ * from [`inCell`].
  */
-export const PARAMETER_KINDS = [
-	'Intensity',
-	'ColorRgb',
-	'Pan',
-	'Tilt',
-	'GoboIndex',
-	'Zoom',
-	'Focus',
-	'Iris',
-	'Shutter',
-	'Strobe',
-	'ColorTemperature',
-	'Gobo',
-	'GoboRotation',
-	'ColorWheel',
-	'Prism',
-	'Frost',
-	'Switch',
-	'Contact',
-	'Temperature',
-	'Humidity',
-	'AirQuality',
-	'Text',
-	'Raw',
-	'Named'
-] as const;
+const KINDS: Builders<ParameterKind, KindContext, 'Cell'> = {
+	Intensity: () => 'Intensity',
+	ColorRgb: () => 'ColorRgb',
+	Pan: () => 'Pan',
+	Tilt: () => 'Tilt',
+	GoboIndex: () => 'GoboIndex',
+	Zoom: () => 'Zoom',
+	Focus: () => 'Focus',
+	Iris: () => 'Iris',
+	Shutter: () => 'Shutter',
+	Strobe: () => 'Strobe',
+	ColorTemperature: () => 'ColorTemperature',
+	Gobo: ({ count }) => ({ Gobo: count('Gobo') }),
+	GoboRotation: ({ count }) => ({ GoboRotation: count('GoboRotation') }),
+	ColorWheel: ({ count }) => ({ ColorWheel: count('ColorWheel') }),
+	Prism: ({ count }) => ({ Prism: count('Prism') }),
+	Frost: ({ count }) => ({ Frost: count('Frost') }),
+	Switch: ({ slot }) => ({ Switch: slot }),
+	Contact: ({ slot }) => ({ Contact: slot }),
+	Temperature: () => 'Temperature',
+	Humidity: () => 'Humidity',
+	AirQuality: () => 'AirQuality',
+	Text: () => 'Text',
+	Raw: ({ slot }) => ({ Raw: slot }),
+	Named: ({ name }) => ({ Named: name?.trim() || 'Unnamed' })
+};
+
+/** One of the options in the kind selector. */
+export type KindOption = keyof typeof KINDS;
+
+export const PARAMETER_KINDS: readonly KindOption[] = tagsOf(KINDS);
+
+/** Whether a selector's string is one of its options. */
+export const isKindOption = (label: string): label is KindOption => isTag(KINDS, label);
 
 /** The kinds that need something typed in beside the picker. */
 export const KIND_NEEDS_NAME = 'Named';
@@ -70,16 +93,39 @@ export function kindLabel(kind: ParameterKind): string {
 /**
  * Turn a selector label back into a kind, numbering it after the port it sits on.
  *
+ * A wheel is not numbered that way: `ColorWheel:1` is the fixture's first color wheel
+ * whatever channel it is on, so it takes the lowest number none of `others`, the
+ * type's other parameters, already has.
+ *
  * `name` is only read for `Named`, and only that kind can be wrong without it: a
  * parameter named nothing has no `live_values` key and no label, so an empty one
  * falls back to something visible rather than to a blank row.
  */
-export function kindFromLabel(label: string, portIndex: number, name?: string): ParameterKind {
-	if (label === 'Switch') return { Switch: portIndex };
-	if (label === 'Contact') return { Contact: portIndex };
-	if (label === 'Raw') return { Raw: portIndex };
-	if (label === 'Named') return { Named: name?.trim() || 'Unnamed' };
-	return label as ParameterKind;
+export function kindFromLabel(
+	label: KindOption,
+	portIndex: number,
+	name?: string,
+	others: ParameterKind[] = []
+): ParameterKind {
+	const taken = new Set(others.map(parameterKey));
+	const count = (kind: string) => {
+		let n = 1;
+		while (taken.has(`${kind}:${n}`)) n++;
+		return n;
+	};
+	return KINDS[label]({ slot: portIndex, name, count });
+}
+
+/**
+ * The kind a parameter has once it sits on another channel or port: the kinds numbered
+ * after their port take the new number, and every other kind is what it was.
+ */
+export function kindOnSlot(kind: ParameterKind, slot: number): ParameterKind {
+	if (typeof kind === 'string') return kind;
+	if ('Switch' in kind) return { Switch: slot };
+	if ('Contact' in kind) return { Contact: slot };
+	if ('Raw' in kind) return { Raw: slot };
+	return kind;
 }
 
 /**

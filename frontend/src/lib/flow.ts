@@ -18,6 +18,7 @@ import type {
 	VariableOp
 } from './generated/index.js';
 import { kindLabel } from './patch.js';
+import { isTag, type Builders } from './variants.js';
 
 // ── Reading a kind ────────────────────────────────────────────────────────────
 //
@@ -215,10 +216,18 @@ export function conditionLabel(condition: TriggerCondition): string {
 	return 'Above' in condition ? `rises above ${condition.Above}` : `falls below ${condition.Below}`;
 }
 
-export function conditionFrom(tag: string, threshold: number): TriggerCondition {
-	if (tag === 'Above') return { Above: threshold };
-	if (tag === 'Below') return { Below: threshold };
-	return tag as TriggerCondition;
+/** Every condition, held to the schema by the compiler: see `variants.ts`. */
+const CONDITIONS: Builders<TriggerCondition, number> = {
+	RisingEdge: () => 'RisingEdge',
+	FallingEdge: () => 'FallingEdge',
+	AnyChange: () => 'AnyChange',
+	Above: (threshold) => ({ Above: threshold }),
+	Below: (threshold) => ({ Below: threshold })
+};
+
+/** The condition a selector's string names, or `null` where it names none. */
+export function conditionFrom(tag: string, threshold: number): TriggerCondition | null {
+	return isTag(CONDITIONS, tag) ? CONDITIONS[tag](threshold) : null;
 }
 
 export const thresholdOf = (condition: TriggerCondition): number =>

@@ -37,8 +37,10 @@
 		formatValue,
 		implicitChannels,
 		implicitWidth,
+		isKindOption,
 		kindFromLabel,
 		kindLabel,
+		kindOnSlot,
 		kindOption,
 		PARAMETER_KINDS
 	} from '$lib/patch.js';
@@ -130,10 +132,15 @@
 	}
 
 	/// Choosing a kind by name. `Switch`, `Contact` and `Raw` are numbered after the
-	/// channel or port they sit on, so the number is never typed twice.
+	/// channel or port they sit on and a wheel after the type's others, so the number is
+	/// never typed.
 	async function setKind(index: number, label: string) {
+		if (!isKindOption(label)) return;
 		const parameter = type.parameters[index];
-		await updateParameter(index, { kind: kindFromLabel(label, slotOf(type.parameters, index), kindLabel(parameter.kind)) });
+		const others = type.parameters.filter((_, i) => i !== index).map((p) => p.kind);
+		await updateParameter(index, {
+			kind: kindFromLabel(label, slotOf(type.parameters, index), kindLabel(parameter.kind), others)
+		});
 	}
 
 	/// The name is the whole identity of a named parameter, so an empty one is refused.
@@ -147,7 +154,7 @@
 	async function setBinding(index: number, binding: ParameterBinding | null) {
 		const parameter = type.parameters[index];
 		const slot = binding ? binding.Port.index : slotOf(type.parameters, index);
-		await updateParameter(index, { binding, kind: kindFromLabel(kindLabel(parameter.kind), slot) });
+		await updateParameter(index, { binding, kind: kindOnSlot(parameter.kind, slot) });
 	}
 
 	const setEmitters = (index: number, emitters: Emitter[]) => updateParameter(index, { emitters: copied(emitters) });
